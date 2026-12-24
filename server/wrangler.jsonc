@@ -49,6 +49,7 @@
   // Secrets: STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET (prepaid credit, src/credits.ts; the sandbox's test keys here),
   // ALERT_URL and ALERT_TOKEN (alert mails, src/alerts.ts), DEVICE_TOKEN (owner board + /admin), WIFI_KEY, BETTER_AUTH_SECRET, GOOGLE_CLIENT_SECRET, OWNER_EMAIL
   // (the owner, signed in with Google: inbox "default", research included; everyone else brings their own).
+  // Optional: INCLUDED_EMAILS (people the owner pays for, comma-separated; docs/setup.md).
 
   "env": {
     "production": {

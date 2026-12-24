@@ -27,6 +27,7 @@ export interface Env {
   TEST_HOOKS: string; // "1" (test deployment only): X-Test-* request headers, /admin/test/*, the /admin/app/ test mount
   APP_ORIGIN: string; // the app's address (https://app.paperbot.ca); web pages on any other address redirect there. Empty locally
   OWNER_EMAIL: string; // secret: the owner (signed in with a verified address): inbox "default", research included
+  INCLUDED_EMAILS?: string; // secret: people (verified addresses, comma-separated) whose builds and research the owner pays for
   AUTH_DB: D1Database; // Better Auth: users, sessions, passkeys, device codes, OAuth clients and tokens
   BETTER_AUTH_SECRET: string;
   GOOGLE_CLIENT_ID: string; // Google sign-in (public); the secret is GOOGLE_CLIENT_SECRET
