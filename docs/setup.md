@@ -58,6 +58,10 @@ month (below).
   keeps `default`, everyone else gets `u:<user id>`. The **Directory** Durable Object maps board tokens
   (SHA-256 only) to accounts.
 - **Owner**: research included (server-side agent, budgets as before).
+- **People the owner pays for** (`INCLUDED_EMAILS`, a secret: comma-separated addresses): app builds and research run on
+  paperbot's account, up to $3 a day (`INCLUDED_CONFIG`). It applies the first time they sign in with that address
+  verified (Google), so it can be set before a board is given away, and ends at
+  their next visit once the address is taken out. The audio and routing caps below still apply.
 - **Everyone else** (`GUEST_CONFIG` and `DEFAULTS` in `server/src/inbox.ts`), per 24 h: 30 audio minutes, and
   $0.50 of routing and answers on paperbot's account (`house_cap_usd`, about 40 web answers). Each reprocess counts
   again (the clip's length, at least a minute); a clip over either cap gets a "daily limit" record, its audio is not
@@ -79,7 +83,9 @@ month (below).
   `intent = "build"`, kind `work`), and the WorkAgent builds them in the person's own **OpenBelt** workspace
   (`OPENBELT_URL`, openbelt.com for dev too) with OpenBelt's app tools over MCP (its `search` and `call`; a build
   may call only the app operations in `BUILD_OPERATIONS`) and no web tools
-  (`server/src/openbelt.ts`, `agent.ts` build mode: 24 turns, 300 s, $0.25 per build).
+  (`server/src/openbelt.ts`, `agent.ts` build mode: 24 turns, 300 s, $0.25 per build). A finished app goes in the person's
+  **Paperbot** collection on OpenBelt's Apps page (`app_collection`), and the board shows its name.
+  Test: `node tools/e2e/voice-app.mjs` (a spoken request to a live app; its header has the commands).
   - **Connect OpenBelt** (in setup's sign-in popup; later, Settings → Apps or the card on a waiting memo): paperbot registers itself as an
     OAuth client and sends the person to OpenBelt's own sign-in (an email code; `login_hint` fills in their
     email). The tokens are stored sealed in their Inbox; OpenBelt never trusts paperbot to say who someone is.

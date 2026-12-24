@@ -2,7 +2,7 @@
 // PUT -> audio durable in R2 -> 202 -> ctx.waitUntil(inline pipeline) with a Workflow fallback (durable retries)
 // and a cron sweeper; work memos start a budgeted research agent (WorkAgent) without approval.
 
-import { assistants, handleAuth, isOwner, migrate as authMigrate, revokeAssistant, sessionUser, userById, withMcpOAuth, type SessionUser } from "./auth";
+import { assistants, handleAuth, isIncluded, isOwner, migrate as authMigrate, revokeAssistant, sessionUser, userById, withMcpOAuth, type SessionUser } from "./auth";
 import { sha256hex, type Account } from "./directory";
 import { agentStub, directory as dirStub, inbox, objKey, type Env } from "./env";
 import { checkAlerts, onModelError, type Spend } from "./alerts";
@@ -49,7 +49,7 @@ async function accountFor(env: Env, u: SessionUser): Promise<WebAccount> {
   if (hit && hit.a.email === u.email && Date.now() - hit.at < 600_000) return hit.a;
   const owner = isOwner(env, u);
   const d = await dirStub(env).account(u.id, u.email, owner);
-  await inbox(env, d.inbox).initAccount({ name: d.inbox, email: u.email, owner: d.inbox === "default", tz: d.tz });
+  await inbox(env, d.inbox).initAccount({ name: d.inbox, email: u.email, owner: d.inbox === "default", included: isIncluded(env, u), tz: d.tz });
   const a = { email: u.email, inbox: d.inbox, userId: u.id, owner: d.inbox === "default" };
   accountCache.set(u.id, { a, at: Date.now() });
   if (accountCache.size > 500) accountCache.clear();

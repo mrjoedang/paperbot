@@ -49,6 +49,8 @@ export const OWN_KEY_FACTOR = 4;
 export const BUILD_CAP_USD = 0.25;
 /** Everyone but the owner: their own Claude does the research, transcription is capped (docs/setup.md). */
 export const GUEST_CONFIG: Partial<Config> = { research_included: 0, audio_cap_min: 30, daily_cap_usd: 0 };
+/** Someone the owner pays for (INCLUDED_EMAILS): app builds and research run here, up to this much a day. */
+export const INCLUDED_CONFIG: Partial<Config> = { research_included: 1, daily_cap_usd: 3 };
 export type Config = typeof DEFAULTS;
 
 // ---------- device view ----------
@@ -299,14 +301,19 @@ export class Inbox extends DurableObject<Env> {
   wifiRev(): number { return Number(this.kv("wifi_rev") ?? 0); }
 
   // ---------- account (one Inbox per person, src/directory.ts) ----------
-  /** Called when a person's account is linked (setup / first sign-in). Guests get GUEST_CONFIG once. */
-  initAccount(a: { name: string; email: string; owner: boolean; tz?: string | null }) {
+  /** Called when a person's account is linked (setup / first sign-in, then every 10 minutes or so of use). Guests get
+   *  GUEST_CONFIG once; INCLUDED_CONFIG comes and goes with INCLUDED_EMAILS. Their own API key's limits stay as they are. */
+  initAccount(a: { name: string; email: string; owner: boolean; included: boolean; tz?: string | null }) {
     this.alive();
     const first = !this.kv("inbox_name");
     this.setKv("inbox_name", a.name);
     this.setKv("email", a.email);
     if (a.tz) this.setKv("tz", a.tz);
     if (first && !a.owner) this.setConfig(GUEST_CONFIG);
+    if (!a.owner && a.included !== !!this.kv("included")) {
+      if (a.included) this.setKv("included", "1"); else this.sql.exec("DELETE FROM kv WHERE k = 'included'");
+      if (!this.usesOwnKey()) this.setConfig(a.included ? INCLUDED_CONFIG : { research_included: 0, daily_cap_usd: 0 });
+    }
     return { name: a.name, tz: this.tz(), config: this.config() };
   }
   name(): string { return this.kv("inbox_name") ?? "default"; }
@@ -366,7 +373,7 @@ export class Inbox extends DurableObject<Env> {
   async setResearchKey(key: string | null) {
     if (!key) {
       this.sql.exec("DELETE FROM kv WHERE k = 'byok'");
-      if (this.name() !== "default") this.setConfig({ research_included: 0, daily_cap_usd: 0 });
+      if (this.name() !== "default") this.setConfig(this.kv("included") ? INCLUDED_CONFIG : { research_included: 0, daily_cap_usd: 0 });
       return this.researchSettings();
     }
     this.setKv("byok", JSON.stringify({ provider: "anthropic", enc: await this.seal(key), hint: key.slice(-4) }));

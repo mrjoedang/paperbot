@@ -102,6 +102,8 @@ export async function sessionUser(req: Request, env: Env, url: URL): Promise<Ses
   } catch { return null; }
 }
 export const isOwner = (env: Env, u: SessionUser) => !!env.OWNER_EMAIL && u.verified && u.email === env.OWNER_EMAIL.toLowerCase();
+/** Someone the owner pays for (INCLUDED_EMAILS), with a verified address only: anyone can type one at sign-up. */
+export const isIncluded = (env: Env, u: SessionUser) => u.verified && (env.INCLUDED_EMAILS ?? "").toLowerCase().split(",").some((e) => e.trim() === u.email);
 
 /** /v1/mcp with an OAuth access token (connectors): handler gets the user id (the token's subject).
  *  Access tokens are JWTs checked offline, so the consent is checked too: Disconnect takes effect at once. */

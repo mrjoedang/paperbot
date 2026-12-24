@@ -16,7 +16,7 @@ import { createAI } from "agents/models/pi-ai";
 import { webFetchTool } from "agents/webfetch/pi";
 import { webSearchTool } from "agents/websearch/pi";
 import { inbox, objKey, type Env } from "./env";
-import { BUILD_TOOLS, buildCallRefusal, Mcp, McpUnauthorized, openbeltBase, type McpTool } from "./openbelt";
+import { appOf, BUILD_TOOLS, buildCallRefusal, Mcp, McpUnauthorized, openbeltBase, type McpTool } from "./openbelt";
 import { thoughtStep, toolStep, type Step } from "./logic";
 
 export const PRIMARY_MODEL = "anthropic/claude-haiku-5-5";
@@ -37,6 +37,8 @@ type Mode = keyof typeof BUDGETS;
 /** OpenBelt answers (a docs page, an app's files) cut to this many characters before the model reads them. */
 const TOOL_TEXT_MAX = 40_000;
 const REPORT_PATH = "/workspace/report.md";
+/** The person's collection on OpenBelt's Apps page that every app built from a memo goes in. */
+const COLLECTION = "Paperbot";
 
 // ---------- tool adapters ----------
 // REQUIRED: pi-durable >= 1.2 reads ToolExecutionResult.output; the agents 0.28 built-ins return `content`.
@@ -91,7 +93,7 @@ Rules:
 - Read docs pages apps and sdk before your first deploy: call({ tool: "docs", args: { page: "apps" } }).
 - Keep it small: one screen, works well on a phone, data saved with the SDK. Never make an app public.
 - deploy_app into a preview environment, check_app it there (as a test person), fix until it works, then promote_app to take it live.
-- When done, reply with plain text: first line "SUMMARY: App: <host of the live app URL>" (or "SUMMARY: Could not build: <why>", max 60 characters, plain ASCII), then a Markdown report under 200 words: the app link, what it does, the assumptions you made, and "Record a new memo to change it."`;
+- When done, reply with plain text: first line "SUMMARY: App: <app name>" (or "SUMMARY: Could not build: <why>", max 60 characters, plain ASCII), then a Markdown report under 200 words: the app link, what it does, the assumptions you made, and "Record a new memo to change it."`;
 
 // The fallback, DeepSeek V4.1 Flash 1017, is newer than this pi-ai's Workers AI catalog (1.3.0; pi-ai 1.5 lists it but
 // needs agents >= 0.33): listed here from the catalog's V4 Flash entry with the 1017 id, price and context window
@@ -324,9 +326,13 @@ export class WorkAgent extends Agent<Env> {
           if (refused) return { output: [{ type: "text", text: refused }] as any, isError: true };
           try {
             const r = await this.obCall(t.name, args);
-            // The live URL comes from OpenBelt's own answer, not only from the model's SUMMARY line.
-            if (t.name === "call" && args?.tool === "promote_app" && !r.isError)
-              for (const u of r.text.matchAll(/"url"\s*:\s*"(https?:\/\/[^"]+)"/g)) this.ctx.storage.sql.exec("INSERT OR REPLACE INTO work_task VALUES ('live_url', ?)", u[1]);
+            // What went live comes from OpenBelt's own answer, not only from the model's SUMMARY line. A preview's answer has
+            // the app's address too, before there is anything live at it.
+            if (t.name === "call" && !r.isError && ["promote_app", "deploy_app"].includes(args?.tool)) {
+              if (args.tool === "deploy_app" && args.args?.preview) this.ctx.storage.sql.exec("INSERT OR REPLACE INTO work_task VALUES ('previewed', '1')");
+              else for (const [, u] of r.text.matchAll(/"url"\s*:\s*"(https?:\/\/[^"]+)"/g))
+                if (appOf(u)) this.ctx.storage.sql.exec("INSERT OR REPLACE INTO work_task VALUES (?, ?)", `live_url:${appOf(u)}`, u);
+            }
             const text = r.text.length > TOOL_TEXT_MAX ? `${r.text.slice(0, TOOL_TEXT_MAX)}\n[cut at ${TOOL_TEXT_MAX} characters]` : r.text;
             return { output: [{ type: "text", text: text || "(no text)" }] as any, isError: r.isError };
           } catch (e) {
@@ -353,6 +359,13 @@ export class WorkAgent extends Agent<Env> {
         throw e;
       }
     }
+  }
+  /** Put a built app in the person's Paperbot collection. The app is live either way, so a refusal is only logged. */
+  private async collect(app: string) {
+    try {
+      const r = await this.obCall("app_collection", { app, collection: COLLECTION, added: true });
+      this.log(r.isError ? `collection refused: ${r.text.slice(0, 200)}` : `in collection ${COLLECTION}: ${app}`);
+    } catch (e) { this.log(`collection failed ${String(e).slice(0, 200)}`); }
   }
   /** The Inbox this memo belongs to (one per person). */
   box() { return inbox(this.env, this.task().inbox); }
@@ -512,14 +525,15 @@ export class WorkAgent extends Agent<Env> {
     if (this.task().mode === "build") {
       let summaryLine = (text.match(/SUMMARY:\s*(.+)/)?.[1] ?? "(no summary)").trim();
       const answer = text.replace(/^.*SUMMARY:.*$/m, "").trim();
-      // The app is the URL whose host the SUMMARY names (the report may name docs or a preview first), else the URL
-      // promote_app took live (the model may leave the SUMMARY line out).
-      const host = summaryLine.match(/^App:\s*([^\s/]+)/i)?.[1]?.toLowerCase() ?? "";
-      const urls = [...answer.matchAll(/https?:\/\/[^\s<>"'`)\]]+/g)].map((x) => x[0].replace(/[.,;:!?]+$/, ""));
-      const live = (this.ctx.storage.sql.exec("SELECT v FROM work_task WHERE k = 'live_url'").toArray()[0]?.v as string | undefined) ?? null;
-      const app = urls.find((u) => { try { return new URL(u).hostname.toLowerCase() === host; } catch { return false; } }) ?? live;
+      // The app is one this build took live (the one the SUMMARY names, if there are several). A build that deployed nothing
+      // may still name an app that already did what the memo asks, and link to it.
+      const named = summaryLine.match(/^App:\s*([a-z0-9-]+)/i)?.[1]?.toLowerCase() ?? "";
+      const task = this.ctx.storage.sql.exec("SELECT k, v FROM work_task ORDER BY rowid").toArray().map((r) => ({ k: String(r.k), v: String(r.v) }));
+      const live = task.filter((r) => r.k.startsWith("live_url:")).map((r) => r.v);
+      const links = live.length ? live : task.some((r) => r.k === "previewed") ? [] : extractUrls(answer).filter((u) => named && appOf(u) === named);
+      const app = links.find((u) => appOf(u) === named) ?? links.at(-1) ?? null;
       const built = !!app && !/^Could not build/i.test(summaryLine);
-      if (built && !/^App:/i.test(summaryLine)) summaryLine = `App: ${new URL(app).host}`;
+      if (built) summaryLine = `App: ${appOf(app)}`;
       if (!built && !/^Could not build/i.test(summaryLine)) { // it stopped without an app or a reason: say so, don't show DONE
         await this.box().agentFinished(m.rec, { outcome: "stopped", error: "build did not finish", detail: answer.slice(0, 300), cost, model: meta.model, result: { answer } });
         return;
@@ -530,6 +544,7 @@ export class WorkAgent extends Agent<Env> {
         wall_ms: Date.now() - (this.ctx.storage.sql.exec("SELECT MIN(submitted_at) AS t FROM work_meta").one().t as number) };
       await this.env.AUDIO.put(objKey(this.task().inbox, "reports", m.rec, ".md"), answer, { httpMetadata: { contentType: "text/markdown; charset=utf-8" } });
       await this.box().agentFinished(m.rec, { outcome: built ? "done" : "unsure", summary: summaryLine, cost, model: meta.model, result });
+      for (const u of live) await this.collect(appOf(u)!); // after the memo is finished: a slow OpenBelt never holds it up
       return;
     }
 

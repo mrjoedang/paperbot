@@ -134,6 +134,10 @@ export const BUILD_TOOLS = ["search", "call"];
 /** The operations a build may call: making and checking apps in the person's workspace. Never people, connections,
  *  tokens, workspace settings or execute (docs: OpenBelt's tool list). */
 export const BUILD_OPERATIONS = ["docs", "skills", "whoami", "deploy_app", "promote_app", "preview_reset", "check_app", "app_info", "app_files", "app_diff", "app_logs"];
+/** The app an OpenBelt address opens: https://<workspace>.openbelt.app/_apps/<app>?run=1, or null for any other address. */
+export const appOf = (url: string): string | null => {
+  try { return new URL(url).pathname.match(/^\/_apps\/([a-z0-9-]+)\/?$/)?.[1] ?? null; } catch { return null; }
+};
 /** Why a build's call is refused (null: it may run). */
 export const buildCallRefusal = (args: any): string | null =>
   BUILD_OPERATIONS.includes(args?.tool) ? null : `paperbot builds may call only these operations: ${BUILD_OPERATIONS.join(", ")}.`;
